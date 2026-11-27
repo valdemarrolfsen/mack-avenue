@@ -1,0 +1,78 @@
+package cli
+
+import (
+	"context"
+	"errors"
+	"strings"
+	"testing"
+
+	"github.com/valdemarrolfsen/mack-avenue/domain"
+	"github.com/valdemarrolfsen/mack-avenue/reconcile"
+)
+
+type fakeService struct {
+	results []reconcile.Result
+	err     error
+	base    string
+}
+
+func (f *fakeService) Graph(context.Context) (*domain.Graph, error) {
+	if f.err != nil {
+		return nil, f.err
+	}
+	return domain.NewGraph([]domain.Rule{
+		{ID: "technology/go"},
+		{ID: "business/cli", DependsOn: []string{"technology/go"}},
+	})
+}
+
+func (f *fakeService) Reconcile(_ context.Context, base string) ([]reconcile.Result, error) {
+	f.base = base
+	return f.results, f.err
+}
+
+func run(svc Service, args ...string) (int, string, string) {
+	var stdout, stderr strings.Builder
+	code := Run(context.Background(), args, &stdout, &stderr, svc)
+	return code, stdout.String(), stderr.String()
+}
+
+func TestValidateAndGraph(t *testing.T) {
+	if code, out, _ := run(&fakeService{}, "validate"); code != 0 || out != "2 rules, no problems\n" {
+		t.Errorf("validate: %d %q", code, out)
+	}
+	if code, out, _ := run(&fakeService{}, "graph"); code != 0 || out != "technology/go\nbusiness/cli <- technology/go\n" {
+		t.Errorf("graph: %d %q", code, out)
+	}
+	if code, _, errOut := run(&fakeService{err: errors.New("a cycle")}, "validate"); code != 1 || errOut != "mack: a cycle\n" {
+		t.Errorf("invalid: %d %q", code, errOut)
+	}
+}
+
+func TestReconcile(t *testing.T) {
+	svc := &fakeService{results: []reconcile.Result{
+		{Rule: "technology/go", Status: reconcile.Met},
+		{Rule: "business/cli", Status: reconcile.Built, Detail: "added it"},
+	}}
+	code, out, _ := run(svc, "reconcile", "--base", "abc")
+	if code != 0 || svc.base != "abc" || out != "met    technology/go\nbuilt  business/cli\n" {
+		t.Errorf("%d base=%q %q", code, svc.base, out)
+	}
+
+	svc = &fakeService{results: []reconcile.Result{{Rule: "design/x", Status: reconcile.Unmet, Detail: "still wrong"}}}
+	if code, out, _ := run(svc, "reconcile"); code != 1 || !strings.Contains(out, "unmet  design/x") || !strings.Contains(out, "still wrong") {
+		t.Errorf("unmet: %d %q", code, out)
+	}
+
+	if code, out, _ := run(&fakeService{}, "reconcile"); code != 0 || out != "no rules changed\n" {
+		t.Errorf("nothing: %d %q", code, out)
+	}
+}
+
+func TestUsage(t *testing.T) {
+	for _, args := range [][]string{{}, {"deploy"}, {"reconcile", "extra"}, {"reconcile", "--nope"}} {
+		if code, _, errOut := run(&fakeService{}, args...); code != 2 || !strings.Contains(errOut, "Usage:") {
+			t.Errorf("%v: %d %q", args, code, errOut)
+		}
+	}
+}

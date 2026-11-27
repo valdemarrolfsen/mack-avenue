@@ -1,0 +1,80 @@
+name: Mack
+
+# The factory: when a rule changes on main, make the code meet it and open a
+# pull request with the result.
+on:
+  push:
+    branches: [main]
+    paths: ['.mack/**']
+  workflow_dispatch: # reconciles every rule
+
+permissions:
+  contents: write
+  pull-requests: write
+
+concurrency: mack
+
+env:
+  # pi (the default) or claude
+  MACK_AGENT: ${{ vars.MACK_AGENT }}
+
+jobs:
+  reconcile:
+    # The push that creates main has nothing to compare against.
+    if: github.event_name == 'workflow_dispatch' || github.event.before != '0000000000000000000000000000000000000000'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          # Agents run commands in this checkout; leave no token in it.
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Install the agent runtime
+        run: |
+          case "${MACK_AGENT:-pi}" in
+            pi) npm install --global @earendil-works/pi-coding-agent@1.7.0 ;;
+            claude) npm install --global @anthropic-ai/claude-code ;;
+          esac
+      - run: make build
+
+      - name: Reconcile
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          MACK_MODEL: ${{ vars.MACK_MODEL }}
+          BASE: ${{ github.event.before }}
+        run: |
+          set -o pipefail
+          bin/mack reconcile ${BASE:+--base "$BASE"} | tee "$RUNNER_TEMP/outcome.txt"
+
+      - name: Open a pull request
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if [ -z "$(git status --porcelain)" ]; then
+            echo "The code already meets the rules."
+            exit 0
+          fi
+          branch="mack/${GITHUB_SHA::12}"
+          git config user.name "mack-avenue"
+          git config user.email "mack-avenue@users.noreply.github.com"
+          git checkout -b "$branch"
+          git add --all
+          git commit --quiet -m "Meet the rules changed in ${GITHUB_SHA::12}"
+          git push "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" "$branch"
+          {
+            echo "The rules changed in ${GITHUB_SHA}. This makes the code meet them."
+            echo
+            echo '```'
+            cat "$RUNNER_TEMP/outcome.txt"
+            echo '```'
+          } > "$RUNNER_TEMP/body.md"
+          gh pr create --head "$branch" --base main \
+            --title "Meet the rules changed in ${GITHUB_SHA::12}" \
+            --body-file "$RUNNER_TEMP/body.md"

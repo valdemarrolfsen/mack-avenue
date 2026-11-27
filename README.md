@@ -1,0 +1,124 @@
+# mack-avenue
+
+A software factory driven by rules. People write rules about what a repository
+should be; the factory changes the code until the rules hold.
+
+This repository is built that way too. Its rules are in [`.mack/`](.mack), and
+a change to one of them is all it takes to change the factory.
+
+## Rules
+
+A rule is a Markdown file at `.mack/<type>/<name>.md`. There are three types:
+
+| Type         | What it says                                      |
+| ------------ | ------------------------------------------------- |
+| `technology` | How the code is built: language, layout, checks.  |
+| `business`   | What the product does.                            |
+| `design`     | How it looks and reads to the people who use it.  |
+
+A rule can build on other rules, which makes the rules a graph:
+
+```markdown
+---
+depends_on:
+  - business/reconcile
+---
+
+# Command line
+
+`mack graph` prints one rule ID per line ...
+```
+
+The factory stores nothing of its own. The rules and the code live in the same
+git repository, and git history is the record of what changed.
+
+## How it works
+
+When a rule changes, the factory reconciles that rule and every rule that
+depends on it, dependencies first. For each rule:
+
+1. An **auditor** reads the code and judges whether it meets the rule. It has
+   no tool that can change anything.
+2. If it does not, a **builder** changes the code.
+3. A fresh auditor judges again. The builder gets two attempts.
+
+Both roles are agents, each run in a clean context. Their instructions are the
+Markdown files in [`reconcile/roles/`](reconcile/roles). Agents never edit
+`.mack/`: a run in which one did fails.
+
+Agents run on [Pi](https://github.com/earendil-works/pi) by default, with any
+model provider Pi supports, or on Claude Code, which lets you use your own
+Claude subscription.
+
+## Running it
+
+You need Go, git and one agent runtime:
+
+| Runtime     | `MACK_AGENT` | Install                                                  | Credentials                                    |
+| ----------- | ------------ | -------------------------------------------------------- | ---------------------------------------------- |
+| Pi          | `pi`         | `npm install --global @earendil-works/pi-coding-agent`   | A provider key such as `ANTHROPIC_API_KEY`.    |
+| Claude Code | `claude`     | `npm install --global @anthropic-ai/claude-code`         | Your Claude subscription, or an API key.       |
+
+To use your Claude subscription, run `claude setup-token` once and keep the
+token it prints in `CLAUDE_CODE_OAUTH_TOKEN`, or just sign in to Claude Code on
+your own machine. When that token is set, `mack` leaves `ANTHROPIC_API_KEY`
+out of the run so it is not billed to the key.
+
+```sh
+make build
+
+bin/mack validate                # check the rule graph
+bin/mack graph                   # list the rules, dependencies first
+bin/mack reconcile --base main   # meet the rules changed since main
+bin/mack reconcile               # meet every rule
+```
+
+`mack` works on the repository in the current directory and leaves what it
+changed in the working tree. `MACK_MODEL` chooses the model in the runtime's
+own terms: a Pi model pattern such as `anthropic/claude-sonnet-4-5`, or a
+Claude Code name such as `sonnet`. `MACK_PI_BIN` and `MACK_CLAUDE_BIN` point
+at a different executable.
+
+### On GitHub
+
+[`.github/workflows/mack.yml`](.github/workflows/mack.yml) runs the factory
+when a push to `main` changes a rule, and opens a pull request with what it
+changed. Starting the workflow by hand reconciles every rule. It needs:
+
+- credentials, as repository secrets. For a Claude subscription: set the
+  repository variable `MACK_AGENT` to `claude` and the secret
+  `CLAUDE_CODE_OAUTH_TOKEN` to what `claude setup-token` prints. For an API
+  key: the secret `ANTHROPIC_API_KEY`, with either runtime. A token is its
+  owner's account, so use this in repositories where you trust everyone who
+  can change workflows;
+- optionally a `MACK_MODEL` repository variable;
+- **Settings → Actions → General → Allow GitHub Actions to create and approve
+  pull requests**.
+
+Pull requests opened with the workflow's own token do not start other
+workflows, so CI does not run on them until someone pushes to the branch or
+re-runs it. Use a GitHub App token in the workflow if you want that to be
+automatic.
+
+## Layout
+
+The code follows [go-clean-arch](https://github.com/bxcodec/go-clean-arch):
+
+| Path                      | What it holds                                                  |
+| ------------------------- | -------------------------------------------------------------- |
+| `domain/`                 | Rules, the rule graph and agent tasks. Imports nothing else.   |
+| `reconcile/`              | The service, the interfaces it needs, and the agent roles.     |
+| `internal/repository/fs/` | Reads rules from `.mack/`.                                     |
+| `internal/git/`           | Finds what changed since a revision.                           |
+| `internal/pi/`            | Runs agent tasks with Pi.                                      |
+| `internal/claude/`        | Runs agent tasks with Claude Code.                             |
+| `internal/cli/`           | The command-line port.                                         |
+| `app/main.go`             | Wires the adapters to the service.                             |
+
+## Contributing
+
+Change a rule, not the code. Open a pull request that edits or adds a file in
+`.mack/`; once it is merged the factory opens the pull request that makes the
+code follow. `make check` runs what CI runs.
+
+MIT licensed; see [LICENSE](LICENSE).
