@@ -11,6 +11,7 @@ directory.
 - `mack validate` checks the rule graph and prints how many rules there are.
 - `mack graph` prints one rule ID per line, each after the rules it depends
   on, followed by ` <- ` and its dependencies when it has any.
+- `mack graph --mermaid` prints the graph as a Mermaid flowchart instead.
 - `mack reconcile [--base <ref>]` prints one line per rule: its outcome
   (`met`, `built` or `unmet`) and its ID. An unmet rule is followed by the
   auditor's findings.
