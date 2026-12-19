@@ -44,6 +44,16 @@ func TestValidateAndGraph(t *testing.T) {
 	if code, out, _ := run(&fakeService{}, "graph"); code != 0 || out != "technology/go\nbusiness/cli <- technology/go\n" {
 		t.Errorf("graph: %d %q", code, out)
 	}
+	want := "flowchart TD\n  technology_go[\"technology/go\"]\n  business_cli[\"business/cli\"]\n  technology_go --> business_cli\n"
+	if code, out, _ := run(&fakeService{}, "graph", "--mermaid"); code != 0 || out != want {
+		t.Errorf("mermaid: %d %q", code, out)
+	}
+	if code, _, errOut := run(&fakeService{}, "graph", "--bogus"); code != 2 || errOut != usage {
+		t.Errorf("bad graph flag: %d %q", code, errOut)
+	}
+	if code, _, _ := run(&fakeService{}, "validate", "x"); code != 2 {
+		t.Errorf("validate extra arg: %d", code)
+	}
 	if code, _, errOut := run(&fakeService{err: errors.New("a cycle")}, "validate"); code != 1 || errOut != "mack: a cycle\n" {
 		t.Errorf("invalid: %d %q", code, errOut)
 	}

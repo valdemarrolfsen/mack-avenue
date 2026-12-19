@@ -16,7 +16,8 @@ const usage = `mack keeps a repository's code in line with the rules in .mack/.
 
 Usage:
   mack validate                  Check that the rules form a valid graph
-  mack graph                     List the rules, each after the rules it builds on
+  mack graph [--mermaid]         List the rules, each after the rules it builds on,
+                                 or print them as a Mermaid flowchart
   mack reconcile [--base <ref>]  Make the code meet the rules changed since <ref>
                                  and the rules that depend on them; without
                                  --base, every rule
@@ -37,6 +38,10 @@ func Run(ctx context.Context, args []string, stdout, stderr io.Writer, svc Servi
 	}
 	switch args[0] {
 	case "validate":
+		if len(args) > 1 {
+			fmt.Fprint(stderr, usage)
+			return 2
+		}
 		graph, err := svc.Graph(ctx)
 		if err != nil {
 			return fail(stderr, err)
@@ -45,9 +50,26 @@ func Run(ctx context.Context, args []string, stdout, stderr io.Writer, svc Servi
 		return 0
 
 	case "graph":
+		mermaid := len(args) == 2 && args[1] == "--mermaid"
+		if len(args) > 2 || (len(args) == 2 && !mermaid) {
+			fmt.Fprint(stderr, usage)
+			return 2
+		}
 		graph, err := svc.Graph(ctx)
 		if err != nil {
 			return fail(stderr, err)
+		}
+		if mermaid {
+			fmt.Fprintln(stdout, "flowchart TD")
+			for _, rule := range graph.Rules() {
+				fmt.Fprintf(stdout, "  %s[\"%s\"]\n", nodeID(rule.ID), rule.ID)
+			}
+			for _, rule := range graph.Rules() {
+				for _, dep := range rule.DependsOn {
+					fmt.Fprintf(stdout, "  %s --> %s\n", nodeID(dep), nodeID(rule.ID))
+				}
+			}
+			return 0
 		}
 		for _, rule := range graph.Rules() {
 			line := rule.ID
@@ -60,7 +82,7 @@ func Run(ctx context.Context, args []string, stdout, stderr io.Writer, svc Servi
 
 	case "reconcile":
 		flags := flag.NewFlagSet("reconcile", flag.ContinueOnError)
-		flags.SetOutput(stderr)
+		flags.SetOutput(io.Discard)
 		base := flags.String("base", "", "git revision to compare the rules against")
 		if err := flags.Parse(args[1:]); err != nil || flags.NArg() > 0 {
 			fmt.Fprint(stderr, usage)
@@ -94,4 +116,14 @@ func Run(ctx context.Context, args []string, stdout, stderr io.Writer, svc Servi
 func fail(stderr io.Writer, err error) int {
 	fmt.Fprintf(stderr, "mack: %v\n", err)
 	return 1
+}
+
+// nodeID turns a rule ID into an identifier Mermaid accepts.
+func nodeID(id string) string {
+	return strings.Map(func(r rune) rune {
+		if r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' {
+			return r
+		}
+		return '_'
+	}, id)
 }
