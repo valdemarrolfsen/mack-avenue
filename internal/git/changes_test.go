@@ -6,6 +6,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"reflect"
+	"strings"
 	"testing"
 )
 
@@ -46,6 +47,32 @@ func TestChangedFiles(t *testing.T) {
 	}
 	if want := []string{"committed", "uncommitted"}; !reflect.DeepEqual(got, want) {
 		t.Fatalf("got %v, want %v", got, want)
+	}
+
+	diff, err := NewChanges(dir).Diff(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(diff, "+++ b/uncommitted") || strings.Contains(diff, "committed\n+++ b/committed") {
+		t.Fatalf("diff of a modified file: %s", diff)
+	}
+
+	write("new", "1")
+	if err := os.MkdirAll(filepath.Join(dir, ".mack", "design"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	write(".mack/design/rule.md", "a rule")
+	diff, err = NewChanges(dir).Diff(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(diff, "+++ b/new") || strings.Contains(diff, ".mack") {
+		t.Fatalf("diff with a new file and a new rule: %s", diff)
+	}
+	cmd := exec.Command("git", "status", "--porcelain", "new")
+	cmd.Dir = dir
+	if out, _ := cmd.Output(); string(out) != "?? new\n" {
+		t.Fatalf("Diff staged the new file: %q", out)
 	}
 
 	if _, err := NewChanges(dir).ChangedFiles(context.Background(), "no-such-ref"); err == nil {

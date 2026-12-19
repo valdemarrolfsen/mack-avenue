@@ -20,13 +20,14 @@ Usage:
                                  or print them as a Mermaid flowchart
   mack reconcile [--base <ref>]  Make the code meet the rules changed since <ref>
                                  and the rules that depend on them; without
-                                 --base, every rule
+                                 --base, every rule. Exits 0 only when every
+                                 rule is met and a reviewer approved what changed
 `
 
 // Service is what the CLI needs from the factory.
 type Service interface {
 	Graph(ctx context.Context) (*domain.Graph, error)
-	Reconcile(ctx context.Context, base string) ([]reconcile.Result, error)
+	Reconcile(ctx context.Context, base string) (reconcile.Outcome, error)
 }
 
 // Run executes one command and returns the process exit code: 0 when all is
@@ -88,22 +89,30 @@ func Run(ctx context.Context, args []string, stdout, stderr io.Writer, svc Servi
 			fmt.Fprint(stderr, usage)
 			return 2
 		}
-		results, err := svc.Reconcile(ctx, *base)
-		code := 0
-		for _, r := range results {
+		outcome, err := svc.Reconcile(ctx, *base)
+		for _, r := range outcome.Results {
 			fmt.Fprintf(stdout, "%-5s  %s\n", r.Status, r.Rule)
-			if r.Status == reconcile.Unmet {
-				code = 1
+			if r.Detail != "" {
 				fmt.Fprintf(stdout, "\n%s\n\n", r.Detail)
 			}
 		}
 		if err != nil {
 			return fail(stderr, err)
 		}
-		if len(results) == 0 {
+		if len(outcome.Results) == 0 {
 			fmt.Fprintln(stdout, "no rules changed")
 		}
-		return code
+		if review := outcome.Review; review != nil {
+			if review.Approved {
+				fmt.Fprintln(stdout, "review approved")
+			} else {
+				fmt.Fprintf(stdout, "review rejected\n\n%s\n", review.Findings)
+			}
+		}
+		if !outcome.OK() {
+			return 1
+		}
+		return 0
 
 	case "help", "-h", "--help":
 		fmt.Fprint(stdout, usage)

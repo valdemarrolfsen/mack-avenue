@@ -8,6 +8,9 @@ const (
 	Auditor Role = "auditor"
 	// Builder changes the code until it meets a rule.
 	Builder Role = "builder"
+	// Reviewer judges whether everything the builders changed is safe to
+	// merge without a person looking at it. It cannot change files.
+	Reviewer Role = "reviewer"
 )
 
 // Task is one run of one agent.

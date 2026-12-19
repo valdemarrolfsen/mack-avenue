@@ -1,6 +1,7 @@
 package reconcile
 
 import (
+	"cmp"
 	"context"
 	"reflect"
 	"strings"
@@ -28,16 +29,26 @@ type fakeChanges []string
 
 func (f fakeChanges) ChangedFiles(context.Context, string) ([]string, error) { return f, nil }
 
+// diff is what the fake Changes reports the builders changed.
+var diff = "+++ b/cli.go\n+a line"
+
+func (f fakeChanges) Diff(context.Context) (string, error) { return diff, nil }
+
 // fakeAgent answers audits from a queue per rule and records every task.
 type fakeAgent struct {
 	verdicts map[string][]string
-	tasks    []domain.Task
+	// review is the reviewer's verdict; empty means APPROVE.
+	review string
+	tasks  []domain.Task
 }
 
 func (f *fakeAgent) Run(_ context.Context, task domain.Task) (string, error) {
 	f.tasks = append(f.tasks, task)
-	if task.Role == domain.Builder {
+	switch task.Role {
+	case domain.Builder:
 		return "changed things", nil
+	case domain.Reviewer:
+		return "review findings\nVERDICT: " + cmp.Or(f.review, "APPROVE"), nil
 	}
 	for id, queue := range f.verdicts {
 		if strings.HasPrefix(task.Prompt, "The rule is "+id+",") {
@@ -65,16 +76,19 @@ func TestReconcileCoversChangedRulesAndDependents(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := []Result{
-		{Rule: "technology/go", Status: Met},
-		{Rule: "business/cli", Status: Built, Detail: "changed things"},
+	want := Outcome{
+		Results: []Result{
+			{Rule: "technology/go", Status: Met},
+			{Rule: "business/cli", Status: Built, Detail: "changed things"},
+		},
+		Review: &Review{Approved: true, Findings: "review findings"},
 	}
-	if !reflect.DeepEqual(got, want) {
+	if !reflect.DeepEqual(got, want) || !got.OK() {
 		t.Fatalf("got %+v, want %+v", got, want)
 	}
 
 	for _, task := range agent.tasks {
-		if task.ReadOnly != (task.Role == domain.Auditor) {
+		if task.ReadOnly != (task.Role != domain.Builder) {
 			t.Errorf("%s ran with ReadOnly=%v", task.Role, task.ReadOnly)
 		}
 		if task.Instructions == "" {
@@ -85,6 +99,35 @@ func TestReconcileCoversChangedRulesAndDependents(t *testing.T) {
 	if build.Role != domain.Builder || !strings.Contains(build.Prompt, "Written in Go.") || !strings.Contains(build.Prompt, "findings") {
 		t.Errorf("the builder was not given the rule, what it builds on and the findings: %+v", build)
 	}
+	review := agent.tasks[len(agent.tasks)-1]
+	if review.Role != domain.Reviewer || !strings.Contains(review.Prompt, "Has a CLI.") || strings.Contains(review.Prompt, "Written in Go.") || !strings.Contains(review.Prompt, diff) {
+		t.Errorf("the reviewer was not given the built rules, and only those, and the diff: %+v", review)
+	}
+}
+
+func TestReconcileReportsRejectedAndOversizedChanges(t *testing.T) {
+	newService := func(review string) *Service {
+		agent := &fakeAgent{review: review, verdicts: map[string][]string{"design/output": {"UNMET", "MET"}}}
+		return NewService(&fakeRules{rules: rules}, fakeChanges{".mack/design/output.md"}, agent)
+	}
+
+	got, err := newService("REJECT").Reconcile(context.Background(), "main")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.OK() || !reflect.DeepEqual(got.Review, &Review{Findings: "review findings"}) {
+		t.Fatalf("rejected: %+v", got.Review)
+	}
+
+	defer func(old string) { diff = old }(diff)
+	diff = strings.Repeat("x", maxReviewDiff+1)
+	got, err = newService("APPROVE").Reconcile(context.Background(), "main")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.OK() || !strings.Contains(got.Review.Findings, "too large") {
+		t.Fatalf("oversized: %+v", got.Review)
+	}
 }
 
 func TestReconcileWithoutBaseCoversEveryRule(t *testing.T) {
@@ -92,7 +135,7 @@ func TestReconcileWithoutBaseCoversEveryRule(t *testing.T) {
 		"technology/go": {"MET"}, "business/cli": {"MET"}, "design/output": {"MET"},
 	}}
 	got, err := NewService(&fakeRules{rules: rules}, nil, agent).Reconcile(context.Background(), "")
-	if err != nil || len(got) != 3 {
+	if err != nil || len(got.Results) != 3 || got.Review != nil || !got.OK() {
 		t.Fatalf("got %+v, %v", got, err)
 	}
 }
@@ -105,8 +148,8 @@ func TestReconcileGivesUpAfterMaxBuilds(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := []Result{{Rule: "design/output", Status: Unmet, Detail: "findings"}}
-	if !reflect.DeepEqual(got, want) {
+	want := Outcome{Results: []Result{{Rule: "design/output", Status: Unmet, Detail: "findings"}}}
+	if !reflect.DeepEqual(got, want) || got.OK() {
 		t.Fatalf("got %+v, want %+v", got, want)
 	}
 	if len(agent.tasks) != 1+2*maxBuilds {

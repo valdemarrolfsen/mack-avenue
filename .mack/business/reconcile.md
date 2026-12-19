@@ -18,3 +18,12 @@ Reconciling makes the code meet rules.
   builder gets at most two attempts per rule.
 - A rule that is still unmet after that is reported with the auditor's
   findings, and the run fails.
+- When every rule is met and a builder changed code, a reviewer judges the
+  whole change once. The reviewer is read-only and is given the rules that
+  were built and the complete change as a patch, new files included and
+  `.mack/` excluded. Its instructions say what makes a change unsafe to merge
+  without a person reading it.
+- A change larger than 100,000 bytes is not sent to a reviewer and counts as
+  rejected.
+- A run succeeds only when every rule is met and the reviewer, if there was
+  one, approved.
