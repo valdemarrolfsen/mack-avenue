@@ -42,9 +42,13 @@ depends on it, dependencies first. For each rule:
 2. If it does not, a **builder** changes the code.
 3. A fresh auditor judges again. The builder gets two attempts.
 
-Both roles are agents, each run in a clean context. Their instructions are the
-Markdown files in [`reconcile/roles/`](reconcile/roles). Agents never edit
-`.mack/`: a run in which one did fails.
+When every rule is met, a **reviewer** that has seen none of the work reads
+the whole change and decides whether it is safe to merge without a person
+reading it.
+
+All three roles are agents, each run in a clean context. Their instructions
+are the Markdown files in [`reconcile/roles/`](reconcile/roles). Agents never
+edit `.mack/`: a run in which one did fails.
 
 Agents run on [Pi](https://github.com/earendil-works/pi) by default, with any
 model provider Pi supports, or on Claude Code, which lets you use your own
@@ -82,8 +86,11 @@ at a different executable.
 ### On GitHub
 
 [`.github/workflows/mack.yml`](.github/workflows/mack.yml) runs the factory
-when a push to `main` changes a rule, and opens a pull request with what it
-changed. Starting the workflow by hand reconciles every rule. It needs:
+when a push to `main` changes a rule. It opens a pull request with what it
+changed and, when every rule is met, the reviewer approved and `make check`
+passes, merges it. Merging a rule is the last thing a person has to do.
+Otherwise the pull request stays open and the run fails. Starting the workflow
+by hand reconciles every rule. It needs:
 
 - credentials, as repository secrets. For a Claude subscription: set the
   repository variable `MACK_AGENT` to `claude` and the secret
@@ -95,10 +102,11 @@ changed. Starting the workflow by hand reconciles every rule. It needs:
 - **Settings → Actions → General → Allow GitHub Actions to create and approve
   pull requests**.
 
-Pull requests opened with the workflow's own token do not start other
-workflows, so CI does not run on them until someone pushes to the branch or
-re-runs it. Use a GitHub App token in the workflow if you want that to be
-automatic.
+The agents run in a job that can only read the repository; a second job
+applies their patch and holds the token that can write. The checks run inside
+the workflow, because pull requests opened with the workflow's own token do
+not start other workflows. If `main` is protected, allow the workflow to
+merge, or the pull requests will wait for a person.
 
 ## Layout
 
@@ -118,7 +126,7 @@ The code follows [go-clean-arch](https://github.com/bxcodec/go-clean-arch):
 ## Contributing
 
 Change a rule, not the code. Open a pull request that edits or adds a file in
-`.mack/`; once it is merged the factory opens the pull request that makes the
-code follow. `make check` runs what CI runs.
+`.mack/`; once it is merged the factory makes the code follow and merges that
+too. `make check` runs what CI runs.
 
 MIT licensed; see [LICENSE](LICENSE).

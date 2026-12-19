@@ -1,16 +1,12 @@
 name: Mack
 
-# The factory: when a rule changes on main, make the code meet it and open a
-# pull request with the result.
+# The factory: when a rule changes on main, make the code meet it, review the
+# change and merge it.
 on:
   push:
     branches: [main]
     paths: ['.mack/**']
   workflow_dispatch: # reconciles every rule
-
-permissions:
-  contents: write
-  pull-requests: write
 
 concurrency: mack
 
@@ -19,15 +15,21 @@ env:
   MACK_AGENT: ${{ vars.MACK_AGENT }}
 
 jobs:
+  # Agents run here, and so does the code they wrote. This job can read the
+  # repository and nothing more: it hands its work over as a patch.
   reconcile:
     # The push that creates main has nothing to compare against.
     if: github.event_name == 'workflow_dispatch' || github.event.before != '0000000000000000000000000000000000000000'
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    outputs:
+      reconciled: ${{ steps.reconcile.outcome }}
+      checked: ${{ steps.check.outcome }}
     steps:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
-          # Agents run commands in this checkout; leave no token in it.
           persist-credentials: false
       - uses: actions/setup-go@v5
         with:
@@ -44,6 +46,8 @@ jobs:
       - run: make build
 
       - name: Reconcile
+        id: reconcile
+        continue-on-error: true
         env:
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
           CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
@@ -53,28 +57,77 @@ jobs:
           set -o pipefail
           bin/mack reconcile ${BASE:+--base "$BASE"} | tee "$RUNNER_TEMP/outcome.txt"
 
-      - name: Open a pull request
-        env:
-          GH_TOKEN: ${{ github.token }}
+      - name: Check
+        id: check
+        continue-on-error: true
+        run: make check
+
+      - name: Collect the change
         run: |
-          if [ -z "$(git status --porcelain)" ]; then
+          mkdir "$RUNNER_TEMP/change"
+          cp "$RUNNER_TEMP/outcome.txt" "$RUNNER_TEMP/change/"
+          git add --all
+          git diff --cached --binary HEAD > "$RUNNER_TEMP/change/change.patch"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: change
+          path: ${{ runner.temp }}/change
+
+  # No agent and none of its code runs here: this job only applies the patch
+  # to a fresh checkout, so the token that can write to main never meets them.
+  deliver:
+    needs: reconcile
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      pull-requests: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      RECONCILED: ${{ needs.reconcile.outputs.reconciled }}
+      CHECKED: ${{ needs.reconcile.outputs.checked }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: change
+          path: ${{ runner.temp }}/change
+      - name: Deliver
+        run: |
+          change="$RUNNER_TEMP/change"
+          cat "$change/outcome.txt"
+          if [ ! -s "$change/change.patch" ]; then
+            [ "$RECONCILED" = success ] || { echo "Reconciling failed and changed nothing."; exit 1; }
             echo "The code already meets the rules."
             exit 0
           fi
+
+          git apply --index "$change/change.patch"
+          if git diff --cached --name-only | grep -E '^\.(mack|github)/'; then
+            echo "The factory may not change rules or workflows."
+            exit 1
+          fi
+
           branch="mack/${GITHUB_SHA::12}"
+          title="Meet the rules changed in ${GITHUB_SHA::12}"
           git config user.name "mack-avenue"
           git config user.email "mack-avenue@users.noreply.github.com"
-          git checkout -b "$branch"
-          git add --all
-          git commit --quiet -m "Meet the rules changed in ${GITHUB_SHA::12}"
-          git push "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" "$branch"
+          git checkout --quiet -b "$branch"
+          git commit --quiet -m "$title"
+          git push --quiet origin "$branch"
           {
             echo "The rules changed in ${GITHUB_SHA}. This makes the code meet them."
             echo
+            echo "Reconciling: ${RECONCILED}. Checks (\`make check\`): ${CHECKED}. [Run](${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID})"
+            echo
             echo '```'
-            cat "$RUNNER_TEMP/outcome.txt"
+            cat "$change/outcome.txt"
             echo '```'
           } > "$RUNNER_TEMP/body.md"
-          gh pr create --head "$branch" --base main \
-            --title "Meet the rules changed in ${GITHUB_SHA::12}" \
-            --body-file "$RUNNER_TEMP/body.md"
+          gh pr create --head "$branch" --base main --title "$title" --body-file "$RUNNER_TEMP/body.md"
+
+          if [ "$RECONCILED" = success ] && [ "$CHECKED" = success ]; then
+            gh pr merge "$branch" --squash --delete-branch
+          else
+            echo "Left open for a person: a rule is unmet, the reviewer rejected the change or the checks failed."
+            exit 1
+          fi

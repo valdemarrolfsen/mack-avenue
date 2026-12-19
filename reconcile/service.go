@@ -20,6 +20,10 @@ var roles embed.FS
 // maxBuilds is how many times the builder may try to meet one rule.
 const maxBuilds = 2
 
+// maxReviewDiff is the largest change, in bytes, that a reviewer is asked to
+// judge. A larger one is left for a person.
+const maxReviewDiff = 100_000
+
 // RuleRepository reads the rules of the repository being reconciled.
 type RuleRepository interface {
 	Load(ctx context.Context) ([]domain.Rule, error)
@@ -30,6 +34,9 @@ type Changes interface {
 	// ChangedFiles returns the paths, relative to the repository root, that
 	// were added or modified since base.
 	ChangedFiles(ctx context.Context, base string) ([]string, error)
+	// Diff returns the uncommitted changes outside the rules as a patch,
+	// new files included. It is empty when there are none.
+	Diff(ctx context.Context) (string, error)
 }
 
 // Agent runs one task and returns the agent's final answer.
@@ -58,6 +65,31 @@ type Result struct {
 	Detail string
 }
 
+// Review is the reviewer's judgement of everything a run changed.
+type Review struct {
+	Approved bool
+	Findings string
+}
+
+// Outcome is what one run did.
+type Outcome struct {
+	Results []Result
+	// Review is nil when the run changed nothing or left a rule unmet: then
+	// there is nothing to merge.
+	Review *Review
+}
+
+// OK reports whether the run left every rule met and nothing that a person
+// has to look at.
+func (o Outcome) OK() bool {
+	for _, r := range o.Results {
+		if r.Status == Unmet {
+			return false
+		}
+	}
+	return o.Review == nil || o.Review.Approved
+}
+
 type Service struct {
 	rules   RuleRepository
 	changes Changes
@@ -78,22 +110,24 @@ func (s *Service) Graph(ctx context.Context) (*domain.Graph, error) {
 }
 
 // Reconcile makes the code meet the rules that changed since base and the
-// rules that depend on them. With an empty base it covers every rule.
-func (s *Service) Reconcile(ctx context.Context, base string) ([]Result, error) {
+// rules that depend on them. With an empty base it covers every rule. When
+// every rule ends up met and code was changed, a reviewer judges the change.
+func (s *Service) Reconcile(ctx context.Context, base string) (Outcome, error) {
+	var outcome Outcome
 	loaded, err := s.rules.Load(ctx)
 	if err != nil {
-		return nil, err
+		return outcome, err
 	}
 	graph, err := domain.NewGraph(loaded)
 	if err != nil {
-		return nil, err
+		return outcome, err
 	}
 
 	targets := graph.Rules()
 	if base != "" {
 		files, err := s.changes.ChangedFiles(ctx, base)
 		if err != nil {
-			return nil, err
+			return outcome, err
 		}
 		var changed []string
 		for _, f := range files {
@@ -104,16 +138,56 @@ func (s *Service) Reconcile(ctx context.Context, base string) ([]Result, error) 
 		targets = graph.Affected(changed)
 	}
 
-	var results []Result
+	var built []domain.Rule
 	for _, rule := range targets {
 		result, err := s.reconcileRule(ctx, graph, rule, loaded)
 		if err != nil {
-			return results, fmt.Errorf("rule %s: %w", rule.ID, err)
+			return outcome, fmt.Errorf("rule %s: %w", rule.ID, err)
 		}
 		slog.Info("rule reconciled", "rule", rule.ID, "status", result.Status)
-		results = append(results, result)
+		outcome.Results = append(outcome.Results, result)
+		if result.Status == Built {
+			built = append(built, rule)
+		}
 	}
-	return results, nil
+	if len(built) == 0 || !outcome.OK() {
+		return outcome, nil
+	}
+
+	slog.Info("reviewing")
+	review, err := s.review(ctx, built)
+	if err != nil {
+		return outcome, fmt.Errorf("review: %w", err)
+	}
+	slog.Info("reviewed", "approved", review.Approved)
+	outcome.Review = &review
+	return outcome, nil
+}
+
+// review asks a reviewer, who has seen none of the work, whether the whole
+// change may be merged without a person looking at it.
+func (s *Service) review(ctx context.Context, built []domain.Rule) (Review, error) {
+	diff, err := s.changes.Diff(ctx)
+	if err != nil {
+		return Review{}, err
+	}
+	if len(diff) > maxReviewDiff {
+		return Review{Findings: fmt.Sprintf("The change is %d bytes, too large to review automatically.", len(diff))}, nil
+	}
+	var prompt strings.Builder
+	prompt.WriteString("Builders changed the code to meet these rules:\n")
+	for _, rule := range built {
+		fmt.Fprintf(&prompt, "\n%s, a %s rule:\n\n%s\n", rule.ID, rule.Type, rule.Body)
+	}
+	prompt.WriteString("\nThis is everything they changed, as a patch. It is already applied in the current directory.\n\n")
+	prompt.WriteString(diff)
+
+	answer, err := s.run(ctx, domain.Reviewer, true, prompt.String())
+	if err != nil {
+		return Review{}, err
+	}
+	approved, findings, err := verdict(answer, "APPROVE", "REJECT")
+	return Review{Approved: approved, Findings: findings}, err
 }
 
 func (s *Service) reconcileRule(ctx context.Context, graph *domain.Graph, rule domain.Rule, loaded []domain.Rule) (Result, error) {
@@ -161,16 +235,22 @@ func (s *Service) audit(ctx context.Context, graph *domain.Graph, rule domain.Ru
 	if err != nil {
 		return false, "", err
 	}
+	return verdict(answer, "MET", "UNMET")
+}
+
+// verdict reads the last line of an agent's answer, which must be
+// "VERDICT: " followed by yes or no, and returns everything before it.
+func verdict(answer, yes, no string) (bool, string, error) {
 	lines := strings.Split(strings.TrimSpace(answer), "\n")
-	verdict := strings.TrimSpace(lines[len(lines)-1])
-	findings := strings.TrimSpace(strings.Join(lines[:len(lines)-1], "\n"))
-	switch verdict {
-	case "VERDICT: MET":
-		return true, findings, nil
-	case "VERDICT: UNMET":
-		return false, findings, nil
+	last := strings.TrimSpace(lines[len(lines)-1])
+	rest := strings.TrimSpace(strings.Join(lines[:len(lines)-1], "\n"))
+	switch last {
+	case "VERDICT: " + yes:
+		return true, rest, nil
+	case "VERDICT: " + no:
+		return false, rest, nil
 	}
-	return false, "", fmt.Errorf("the auditor gave no verdict; its answer ended with %q", verdict)
+	return false, "", fmt.Errorf("the agent gave no verdict; its answer ended with %q", last)
 }
 
 func (s *Service) run(ctx context.Context, role domain.Role, readOnly bool, prompt string) (string, error) {

@@ -11,7 +11,7 @@ import (
 )
 
 type fakeService struct {
-	results []reconcile.Result
+	outcome reconcile.Outcome
 	err     error
 	base    string
 }
@@ -26,9 +26,9 @@ func (f *fakeService) Graph(context.Context) (*domain.Graph, error) {
 	})
 }
 
-func (f *fakeService) Reconcile(_ context.Context, base string) ([]reconcile.Result, error) {
+func (f *fakeService) Reconcile(_ context.Context, base string) (reconcile.Outcome, error) {
 	f.base = base
-	return f.results, f.err
+	return f.outcome, f.err
 }
 
 func run(svc Service, args ...string) (int, string, string) {
@@ -60,17 +60,25 @@ func TestValidateAndGraph(t *testing.T) {
 }
 
 func TestReconcile(t *testing.T) {
-	svc := &fakeService{results: []reconcile.Result{
-		{Rule: "technology/go", Status: reconcile.Met},
-		{Rule: "business/cli", Status: reconcile.Built, Detail: "added it"},
+	svc := &fakeService{outcome: reconcile.Outcome{
+		Results: []reconcile.Result{
+			{Rule: "technology/go", Status: reconcile.Met},
+			{Rule: "business/cli", Status: reconcile.Built, Detail: "added it"},
+		},
+		Review: &reconcile.Review{Approved: true},
 	}}
 	code, out, _ := run(svc, "reconcile", "--base", "abc")
-	if code != 0 || svc.base != "abc" || out != "met    technology/go\nbuilt  business/cli\n" {
+	if code != 0 || svc.base != "abc" || out != "met    technology/go\nbuilt  business/cli\n\nadded it\n\nreview approved\n" {
 		t.Errorf("%d base=%q %q", code, svc.base, out)
 	}
 
-	svc = &fakeService{results: []reconcile.Result{{Rule: "design/x", Status: reconcile.Unmet, Detail: "still wrong"}}}
-	if code, out, _ := run(svc, "reconcile"); code != 1 || !strings.Contains(out, "unmet  design/x") || !strings.Contains(out, "still wrong") {
+	svc.outcome.Review = &reconcile.Review{Findings: "it prints the token"}
+	if code, out, _ := run(svc, "reconcile"); code != 1 || !strings.HasSuffix(out, "review rejected\n\nit prints the token\n") {
+		t.Errorf("rejected: %d %q", code, out)
+	}
+
+	svc = &fakeService{outcome: reconcile.Outcome{Results: []reconcile.Result{{Rule: "design/x", Status: reconcile.Unmet, Detail: "still wrong"}}}}
+	if code, out, _ := run(svc, "reconcile"); code != 1 || out != "unmet  design/x\n\nstill wrong\n\n" {
 		t.Errorf("unmet: %d %q", code, out)
 	}
 
