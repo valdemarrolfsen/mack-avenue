@@ -12,3 +12,7 @@ request and on every push to `main`.
 
 Every behaviour of a service and of an adapter is covered by a test that runs
 without network access and without a real agent.
+
+A test's result never depends on timing. A test that involves several
+goroutines waits for everything it then asserts on, instead of assuming the
+order in which they finish.
