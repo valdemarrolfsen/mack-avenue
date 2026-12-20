@@ -1,4 +1,4 @@
-.PHONY: build check
+.PHONY: build check image
 
 build:
 	go build -trimpath -o bin/mack ./app
@@ -8,3 +8,6 @@ check:
 	go vet ./...
 	go test ./...
 	go run ./app validate
+
+image:
+	docker build -t mack-avenue .

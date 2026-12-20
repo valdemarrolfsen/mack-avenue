@@ -22,6 +22,12 @@ Usage:
                                  and the rules that depend on them; without
                                  --base, every rule. Exits 0 only when every
                                  rule is met and a reviewer approved what changed
+  mack run <owner/name> <commit> <base>
+                                 Do a hosted run on a GitHub repository: clone it
+                                 at <commit>, reconcile against <base>, check, and
+                                 deliver the result as a pull request
+  mack serve                     Run the hosted service that GitHub calls when a
+                                 repository changes; it runs until stopped
 `
 
 // Service is what the CLI needs from the factory.
@@ -30,9 +36,19 @@ type Service interface {
 	Reconcile(ctx context.Context, base string) (reconcile.Outcome, error)
 }
 
+// Runner does a whole hosted run on a GitHub repository and says what it did.
+type Runner interface {
+	Run(ctx context.Context, repo, commit, base string) (string, error)
+}
+
+// Server runs the hosted service until the context ends.
+type Server interface {
+	Serve(ctx context.Context) error
+}
+
 // Run executes one command and returns the process exit code: 0 when all is
 // well, 1 when a rule is unmet or the command failed, 2 for wrong usage.
-func Run(ctx context.Context, args []string, stdout, stderr io.Writer, svc Service) int {
+func Run(ctx context.Context, args []string, stdout, stderr io.Writer, svc Service, runner Runner, server Server) int {
 	if len(args) == 0 {
 		fmt.Fprint(stderr, usage)
 		return 2
@@ -90,27 +106,40 @@ func Run(ctx context.Context, args []string, stdout, stderr io.Writer, svc Servi
 			return 2
 		}
 		outcome, err := svc.Reconcile(ctx, *base)
-		for _, r := range outcome.Results {
-			fmt.Fprintf(stdout, "%-5s  %s\n", r.Status, r.Rule)
-			if r.Detail != "" {
-				fmt.Fprintf(stdout, "\n%s\n\n", r.Detail)
-			}
-		}
+		report := outcome.Report()
 		if err != nil {
+			fmt.Fprint(stdout, report)
 			return fail(stderr, err)
 		}
 		if len(outcome.Results) == 0 {
-			fmt.Fprintln(stdout, "no rules changed")
+			// Nothing was reconciled, so there is no review to follow.
+			report = "no rules changed\n"
 		}
-		if review := outcome.Review; review != nil {
-			if review.Approved {
-				fmt.Fprintln(stdout, "review approved")
-			} else {
-				fmt.Fprintf(stdout, "review rejected\n\n%s\n", review.Findings)
-			}
-		}
+		fmt.Fprint(stdout, report)
 		if !outcome.OK() {
 			return 1
+		}
+		return 0
+
+	case "run":
+		if runner == nil || len(args) != 4 {
+			fmt.Fprint(stderr, usage)
+			return 2
+		}
+		result, err := runner.Run(ctx, args[1], args[2], args[3])
+		if err != nil {
+			return fail(stderr, err)
+		}
+		fmt.Fprintln(stdout, result)
+		return 0
+
+	case "serve":
+		if server == nil || len(args) != 1 {
+			fmt.Fprint(stderr, usage)
+			return 2
+		}
+		if err := server.Serve(ctx); err != nil {
+			return fail(stderr, err)
 		}
 		return 0
 
