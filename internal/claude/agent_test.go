@@ -14,7 +14,7 @@ import (
 func TestArgs(t *testing.T) {
 	a := &Agent{Model: "sonnet"}
 	audit := strings.Join(a.args(domain.Task{Instructions: "be strict", ReadOnly: true}), " ")
-	for _, want := range []string{"--print", "--no-session-persistence", "--append-system-prompt be strict", "--model sonnet", "--restricted", "--tools Read,Grep,Glob"} {
+	for _, want := range []string{"--print", "--no-session-persistence", "--strict-mcp-config", "--disable-slash-commands", "--safe-mode", "--append-system-prompt be strict", "--model sonnet", "--restricted", "--tools Read,Grep,Glob"} {
 		if !strings.Contains(audit, want) {
 			t.Errorf("auditor args lack %q: %s", want, audit)
 		}

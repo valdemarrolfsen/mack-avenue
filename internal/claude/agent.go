@@ -49,11 +49,13 @@ func (a *Agent) Run(ctx context.Context, task domain.Task) (string, error) {
 }
 
 // args gives every run a clean context: no saved session, and no skills,
-// commands or MCP servers from the machine or the repository.
+// commands, plugins, hooks or MCP servers from the machine or the repository.
+// Safe mode switches all of those customizations off in one go.
 func (a *Agent) args(task domain.Task) []string {
 	args := []string{
 		"--print", "--no-session-persistence",
 		"--strict-mcp-config", "--disable-slash-commands",
+		"--safe-mode",
 		"--append-system-prompt", task.Instructions,
 	}
 	if a.Model != "" {

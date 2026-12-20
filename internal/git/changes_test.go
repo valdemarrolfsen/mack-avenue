@@ -79,3 +79,10 @@ func TestChangedFiles(t *testing.T) {
 		t.Fatal("expected an error for an unknown base")
 	}
 }
+
+func TestDiffOutsideRepository(t *testing.T) {
+	t.Setenv("GIT_CEILING_DIRECTORIES", filepath.Dir(t.TempDir()))
+	if _, err := NewChanges(t.TempDir()).Diff(context.Background()); err == nil {
+		t.Fatal("expected an error outside a repository")
+	}
+}
