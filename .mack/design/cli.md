@@ -1,4 +1,5 @@
 ---
+type: design
 depends_on:
   - business/reconcile
 ---

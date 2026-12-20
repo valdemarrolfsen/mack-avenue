@@ -1,4 +1,5 @@
 ---
+type: business
 depends_on:
   - technology/agents
 ---

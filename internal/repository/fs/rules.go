@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"context"
 	"fmt"
+	iofs "io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -14,7 +15,8 @@ import (
 	"github.com/valdemarrolfsen/mack-avenue/domain"
 )
 
-// RuleRepository reads the rules under <Root>/.mack/<type>/<name>.md.
+// RuleRepository reads the rules under <Root>/.mack: every Markdown file
+// there, in whatever directories its authors chose, except README.md files.
 type RuleRepository struct {
 	Root string
 }
@@ -24,66 +26,60 @@ func NewRuleRepository(root string) *RuleRepository {
 }
 
 func (r *RuleRepository) Load(context.Context) ([]domain.Rule, error) {
-	dir := filepath.Join(r.Root, domain.RulesDir)
-	types, err := os.ReadDir(dir)
-	if err != nil {
-		return nil, err
-	}
 	var rules []domain.Rule
-	for _, t := range types {
-		if !t.IsDir() {
-			continue // files beside the type directories, such as a README
+	err := filepath.WalkDir(filepath.Join(r.Root, domain.RulesDir), func(path string, entry iofs.DirEntry, err error) error {
+		if err != nil || entry.IsDir() {
+			return err
 		}
-		ruleType := domain.RuleType(t.Name())
-		if !ruleType.Valid() {
-			return nil, fmt.Errorf("%s/%s: not a rule type; use technology, business or design", domain.RulesDir, t.Name())
-		}
-		files, err := os.ReadDir(filepath.Join(dir, t.Name()))
+		rel, err := filepath.Rel(r.Root, path)
 		if err != nil {
-			return nil, err
+			return err
 		}
-		for _, f := range files {
-			rel := domain.RulesDir + "/" + t.Name() + "/" + f.Name()
-			id, ok := domain.RuleIDFromPath(rel)
-			if !ok || f.IsDir() {
-				return nil, fmt.Errorf("%s: a rule is a .md file directly in its type's directory", rel)
-			}
-			content, err := os.ReadFile(filepath.Join(r.Root, rel))
-			if err != nil {
-				return nil, err
-			}
-			rule, err := parse(content)
-			if err != nil {
-				return nil, fmt.Errorf("%s: %w", rel, err)
-			}
-			rule.ID, rule.Type = id, ruleType
-			rules = append(rules, rule)
+		rel = filepath.ToSlash(rel)
+		id, ok := domain.RuleIDFromPath(rel)
+		if !ok {
+			return nil // a README, or something that is not Markdown
 		}
-	}
-	return rules, nil
+		content, err := os.ReadFile(path)
+		if err != nil {
+			return err
+		}
+		rule, err := parse(content)
+		if err != nil {
+			return fmt.Errorf("%s: %w", rel, err)
+		}
+		rule.ID = id
+		rules = append(rules, rule)
+		return nil
+	})
+	return rules, err
 }
 
-// parse splits a rule file into its optional YAML front matter and its body.
+// parse splits a rule file into its YAML front matter and its body.
 func parse(content []byte) (domain.Rule, error) {
 	var meta struct {
-		DependsOn []string `yaml:"depends_on"`
+		Type      domain.RuleType `yaml:"type"`
+		DependsOn []string        `yaml:"depends_on"`
 	}
-	body := string(content)
-	if rest, ok := strings.CutPrefix(body, "---\n"); ok {
-		front, after, found := strings.Cut(rest, "\n---\n")
-		if !found {
-			return domain.Rule{}, fmt.Errorf("front matter is not closed with ---")
-		}
-		dec := yaml.NewDecoder(bytes.NewReader([]byte(front)))
-		dec.KnownFields(true)
-		if err := dec.Decode(&meta); err != nil {
-			return domain.Rule{}, fmt.Errorf("front matter: %w", err)
-		}
-		body = after
+	rest, ok := strings.CutPrefix(string(content), "---\n")
+	if !ok {
+		return domain.Rule{}, fmt.Errorf("a rule starts with front matter that gives its type")
+	}
+	front, body, found := strings.Cut(rest, "\n---\n")
+	if !found {
+		return domain.Rule{}, fmt.Errorf("front matter is not closed with ---")
+	}
+	dec := yaml.NewDecoder(bytes.NewReader([]byte(front)))
+	dec.KnownFields(true)
+	if err := dec.Decode(&meta); err != nil {
+		return domain.Rule{}, fmt.Errorf("front matter: %w", err)
+	}
+	if !meta.Type.Valid() {
+		return domain.Rule{}, fmt.Errorf("type is %q; use technology, business or design", meta.Type)
 	}
 	body = strings.TrimSpace(body)
 	if body == "" {
 		return domain.Rule{}, fmt.Errorf("the rule is empty")
 	}
-	return domain.Rule{DependsOn: meta.DependsOn, Body: body}, nil
+	return domain.Rule{Type: meta.Type, DependsOn: meta.DependsOn, Body: body}, nil
 }

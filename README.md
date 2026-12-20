@@ -8,7 +8,9 @@ a change to one of them is all it takes to change the factory.
 
 ## Rules
 
-A rule is a Markdown file at `.mack/<type>/<name>.md`. There are three types:
+A rule is a Markdown file anywhere under `.mack/`. Lay them out however suits
+the project: by type, by feature, nested or flat. A rule's ID is its path
+without `.md`. Its front matter gives its type:
 
 | Type         | What it says                                      |
 | ------------ | ------------------------------------------------- |
@@ -20,6 +22,7 @@ A rule can build on other rules, which makes the rules a graph:
 
 ```markdown
 ---
+type: design
 depends_on:
   - business/reconcile
 ---

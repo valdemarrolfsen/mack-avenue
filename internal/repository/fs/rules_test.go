@@ -25,16 +25,18 @@ func write(t *testing.T, root, rel, content string) {
 func TestLoad(t *testing.T) {
 	root := t.TempDir()
 	write(t, root, ".mack/README.md", "not a rule")
-	write(t, root, ".mack/technology/go.md", "# Go\n\nWritten in Go.\n")
-	write(t, root, ".mack/business/cli.md", "---\ndepends_on:\n  - technology/go\n---\n\n# CLI\n")
+	write(t, root, ".mack/payments/README.md", "not a rule either")
+	write(t, root, ".mack/payments/flow.png", "not Markdown")
+	write(t, root, ".mack/go.md", "---\ntype: technology\n---\n# Go\n\nWritten in Go.\n")
+	write(t, root, ".mack/payments/refunds/limits.md", "---\ntype: business\ndepends_on:\n  - go\n---\n\n# Limits\n")
 
 	got, err := NewRuleRepository(root).Load(context.Background())
 	if err != nil {
 		t.Fatal(err)
 	}
 	want := []domain.Rule{
-		{ID: "business/cli", Type: domain.Business, DependsOn: []string{"technology/go"}, Body: "# CLI"},
-		{ID: "technology/go", Type: domain.Technology, Body: "# Go\n\nWritten in Go."},
+		{ID: "go", Type: domain.Technology, Body: "# Go\n\nWritten in Go."},
+		{ID: "payments/refunds/limits", Type: domain.Business, DependsOn: []string{"go"}, Body: "# Limits"},
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("got %+v, want %+v", got, want)
@@ -42,17 +44,18 @@ func TestLoad(t *testing.T) {
 }
 
 func TestLoadRejects(t *testing.T) {
-	cases := map[string][2]string{
-		"not a rule type":   {".mack/security/x.md", "body"},
-		"a rule is a .md":   {".mack/design/x.txt", "body"},
-		"not closed":        {".mack/design/x.md", "---\ndepends_on: []\n"},
-		"front matter":      {".mack/design/x.md", "---\nrequires: [a]\n---\nbody"},
-		"the rule is empty": {".mack/design/x.md", "---\ndepends_on: []\n---\n\n"},
+	cases := map[string]string{
+		"starts with front matter": "# No front matter",
+		"not closed":               "---\ntype: design\n",
+		"front matter":             "---\ntype: design\nrequires: [a]\n---\nbody",
+		`type is ""`:               "---\ndepends_on: []\n---\nbody",
+		`type is "security"`:       "---\ntype: security\n---\nbody",
+		"the rule is empty":        "---\ntype: design\n---\n\n",
 	}
-	for want, file := range cases {
+	for want, content := range cases {
 		root := t.TempDir()
-		write(t, root, file[0], file[1])
-		if _, err := NewRuleRepository(root).Load(context.Background()); err == nil || !strings.Contains(err.Error(), want) {
+		write(t, root, ".mack/any/where/x.md", content)
+		if _, err := NewRuleRepository(root).Load(context.Background()); err == nil || !strings.Contains(err.Error(), want) || !strings.Contains(err.Error(), ".mack/any/where/x.md") {
 			t.Errorf("%s: got error %v", want, err)
 		}
 	}
