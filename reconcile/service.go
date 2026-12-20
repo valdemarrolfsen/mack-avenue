@@ -90,6 +90,26 @@ func (o Outcome) OK() bool {
 	return o.Review == nil || o.Review.Approved
 }
 
+// Report is the outcome as `mack reconcile` prints it: one line per rule,
+// the details of built and unmet rules, and the review.
+func (o Outcome) Report() string {
+	var b strings.Builder
+	for _, r := range o.Results {
+		fmt.Fprintf(&b, "%-5s  %s\n", r.Status, r.Rule)
+		if r.Detail != "" {
+			fmt.Fprintf(&b, "\n%s\n\n", r.Detail)
+		}
+	}
+	if review := o.Review; review != nil {
+		if review.Approved {
+			b.WriteString("review approved\n")
+		} else {
+			fmt.Fprintf(&b, "review rejected\n\n%s\n", review.Findings)
+		}
+	}
+	return b.String()
+}
+
 type Service struct {
 	rules   RuleRepository
 	changes Changes

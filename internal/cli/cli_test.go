@@ -33,7 +33,7 @@ func (f *fakeService) Reconcile(_ context.Context, base string) (reconcile.Outco
 
 func run(svc Service, args ...string) (int, string, string) {
 	var stdout, stderr strings.Builder
-	code := Run(context.Background(), args, &stdout, &stderr, svc)
+	code := Run(context.Background(), args, &stdout, &stderr, svc, fakeRunner{}, fakeServer{})
 	return code, stdout.String(), stderr.String()
 }
 
@@ -112,5 +112,39 @@ func TestServiceErrors(t *testing.T) {
 	code, out, errOut := run(svc, "reconcile")
 	if code != 1 || errOut != "mack: broken\n" || out != "met    a\n" {
 		t.Errorf("reconcile: %d %q %q", code, out, errOut)
+	}
+}
+
+type fakeRunner struct{}
+
+func (fakeRunner) Run(_ context.Context, repo, commit, base string) (string, error) {
+	if repo == "bad/repo" {
+		return "", errors.New("no such repository")
+	}
+	return "ran " + repo + " " + commit + " " + base, nil
+}
+
+func TestRun(t *testing.T) {
+	if code, out, _ := run(&fakeService{}, "run", "a/b", "c1", "c0"); code != 0 || out != "ran a/b c1 c0\n" {
+		t.Errorf("run: %d %q", code, out)
+	}
+	if code, _, errOut := run(&fakeService{}, "run", "bad/repo", "c1", "c0"); code != 1 || errOut != "mack: no such repository\n" {
+		t.Errorf("failing run: %d %q", code, errOut)
+	}
+	if code, _, errOut := run(&fakeService{}, "run", "a/b"); code != 2 || errOut != usage {
+		t.Errorf("run usage: %d %q", code, errOut)
+	}
+}
+
+type fakeServer struct{}
+
+func (fakeServer) Serve(context.Context) error { return nil }
+
+func TestServe(t *testing.T) {
+	if code, _, _ := run(&fakeService{}, "serve"); code != 0 {
+		t.Errorf("serve exited %d", code)
+	}
+	if code, _, _ := run(&fakeService{}, "serve", "x"); code != 2 {
+		t.Errorf("serve x exited %d", code)
 	}
 }

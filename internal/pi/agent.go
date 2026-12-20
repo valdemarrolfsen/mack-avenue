@@ -23,6 +23,8 @@ type Agent struct {
 	// Empty means Pi's default.
 	Model string
 	Dir   string
+	// Env is the environment Pi runs in. Nil means this process's own.
+	Env []string
 	// Log receives what Pi writes to stderr while it works.
 	Log io.Writer
 }
@@ -30,6 +32,7 @@ type Agent struct {
 func (a *Agent) Run(ctx context.Context, task domain.Task) (string, error) {
 	cmd := exec.CommandContext(ctx, a.Bin, a.args(task)...)
 	cmd.Dir = a.Dir
+	cmd.Env = a.Env
 	cmd.Stderr = a.Log
 	var out bytes.Buffer
 	cmd.Stdout = &out

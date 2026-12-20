@@ -174,3 +174,14 @@ func TestReconcileFailsWithoutVerdict(t *testing.T) {
 		t.Fatalf("got %v", err)
 	}
 }
+
+func TestReport(t *testing.T) {
+	o := Outcome{
+		Results: []Result{{Rule: "a", Status: Met}, {Rule: "b", Status: Built, Detail: "did it"}},
+		Review:  &Review{Approved: false, Findings: "no"},
+	}
+	want := "met    a\nbuilt  b\n\ndid it\n\nreview rejected\n\nno\n"
+	if got := o.Report(); got != want {
+		t.Errorf("got %q", got)
+	}
+}
