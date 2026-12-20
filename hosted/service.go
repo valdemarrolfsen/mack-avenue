@@ -37,10 +37,10 @@ type GitHub interface {
 type Git interface {
 	// Clone clones url into the empty directory dir and checks out commit.
 	Clone(ctx context.Context, url, commit, dir string) error
-	// Patch returns what differs in dir from the commit that was checked out
+	// Patch returns what differs in dir from commit, the one that was checked out,
 	// as a patch, new files included, and every path it touches, a moved
 	// file under both names. Both are empty when nothing changed.
-	Patch(ctx context.Context, dir string) (patch string, paths []string, err error)
+	Patch(ctx context.Context, dir, commit string) (patch string, paths []string, err error)
 	// Apply applies the patch in dir.
 	Apply(ctx context.Context, dir, patch string) error
 	// CommitAndPush commits all changes in dir to a new branch and pushes it
@@ -101,7 +101,7 @@ func (s *Service) Run(ctx context.Context, repo, commit, base string) (string, e
 	checked := checkErr == nil
 	succeeded := reconciled && checked
 
-	patch, paths, err := s.Git.Patch(ctx, work)
+	patch, paths, err := s.Git.Patch(ctx, work, commit)
 	if err != nil {
 		return "", err
 	}

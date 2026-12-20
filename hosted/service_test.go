@@ -38,7 +38,7 @@ func (f *fakes) Check(_ context.Context, dir, command string) error {
 	return f.checkErr
 }
 func (f *fakes) Apply(_ context.Context, _, patch string) error { f.applied = patch; return nil }
-func (f *fakes) Patch(context.Context, string) (string, []string, error) {
+func (f *fakes) Patch(context.Context, string, string) (string, []string, error) {
 	return f.patchText, f.patchPaths, nil
 }
 func (f *fakes) Reconcile(_ context.Context, b string) (reconcile.Outcome, error) {

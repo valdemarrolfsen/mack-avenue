@@ -30,22 +30,25 @@ func (r *Remote) Clone(ctx context.Context, url, commit, dir string) error {
 	return r.git(ctx, dir, false, "remote", "remove", "origin")
 }
 
-// Patch returns everything that differs in dir from HEAD as a patch, new
-// files included and renames shown as a delete and an add, with the paths it
+// Patch returns everything that differs in dir from commit, the commit that
+// was checked out, as a patch, new files included and renames shown as a delete and an add, with the paths it
 // touches. It stages in a throwaway index, so dir's own index is untouched.
-func (r *Remote) Patch(ctx context.Context, dir string) (patch string, paths []string, err error) {
+func (r *Remote) Patch(ctx context.Context, dir, commit string) (patch string, paths []string, err error) {
+	// An agent may have committed or moved HEAD, so the change is measured
+	// against the commit itself.
+	base := commit + "^{commit}"
 	tmp, err := os.MkdirTemp("", "mack-index")
 	if err != nil {
 		return "", nil, err
 	}
 	defer os.RemoveAll(tmp)
 	env := []string{"GIT_INDEX_FILE=" + filepath.Join(tmp, "index")}
-	for _, args := range [][]string{{"read-tree", "HEAD"}, {"add", "--all"}} {
+	for _, args := range [][]string{{"read-tree", base}, {"add", "--all"}} {
 		if _, err := r.output(ctx, dir, env, false, args...); err != nil {
 			return "", nil, err
 		}
 	}
-	names, err := r.output(ctx, dir, env, false, "diff", "--cached", "--no-renames", "--name-only", "-z", "HEAD", "--")
+	names, err := r.output(ctx, dir, env, false, "diff", "--cached", "--no-renames", "--name-only", "-z", base, "--")
 	if err != nil {
 		return "", nil, err
 	}
@@ -53,7 +56,7 @@ func (r *Remote) Patch(ctx context.Context, dir string) (patch string, paths []s
 	if len(paths) == 0 {
 		return "", nil, nil
 	}
-	patch, err = r.output(ctx, dir, env, false, "diff", "--cached", "--no-renames", "--binary", "HEAD", "--")
+	patch, err = r.output(ctx, dir, env, false, "diff", "--cached", "--no-renames", "--binary", base, "--")
 	return patch, paths, err
 }
 
@@ -100,7 +103,7 @@ func (r *Remote) command(ctx context.Context, dir string, env []string, auth boo
 	args = append([]string{"-c", "core.hooksPath=/dev/null"}, args...)
 	cmd := exec.CommandContext(ctx, "git", args...)
 	cmd.Dir = dir
-	cmd.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0")
+	cmd.Env = append(scrubbedEnv(), "GIT_TERMINAL_PROMPT=0")
 	cmd.Env = append(cmd.Env, env...)
 	if auth {
 		header := "Authorization: Basic " + base64.StdEncoding.EncodeToString([]byte("x-access-token:"+r.Token))

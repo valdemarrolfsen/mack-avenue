@@ -4,6 +4,8 @@ import (
 	"crypto/hmac"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -75,5 +77,70 @@ func TestHealthz(t *testing.T) {
 	w.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/healthz", nil))
 	if rec.Code != 200 {
 		t.Errorf("status %d", rec.Code)
+	}
+}
+
+func serve(w *Webhook, method, path string, body io.Reader, event string, sig string) *httptest.ResponseRecorder {
+	req := httptest.NewRequest(method, path, body)
+	req.Header.Set("X-GitHub-Event", event)
+	req.Header.Set("X-Hub-Signature-256", sig)
+	rec := httptest.NewRecorder()
+	w.ServeHTTP(rec, req)
+	return rec
+}
+
+func TestWebhookDeletedPush(t *testing.T) {
+	body := strings.Replace(push("refs/heads/main", false, `".mack/a.md"`), `"created":false`, `"created":false,"deleted":true`, 1)
+	started := false
+	w := &Webhook{Secret: "s", Repositories: []string{"o/n"}, Start: func(Push) { started = true }}
+	rec := serve(w, http.MethodPost, "/webhooks/github", strings.NewReader(body), "push", sign("s", body))
+	if rec.Code != 204 || started {
+		t.Errorf("status %d, started %v", rec.Code, started)
+	}
+}
+
+func TestWebhookRepositoryNameIgnoresCase(t *testing.T) {
+	body := strings.Replace(push("refs/heads/main", false, `".mack/a.md"`), "o/n", "O/N", 1)
+	var got []Push
+	w := &Webhook{Secret: "s", Repositories: []string{"o/n"}, Start: func(p Push) { got = append(got, p) }}
+	rec := serve(w, http.MethodPost, "/webhooks/github", strings.NewReader(body), "push", sign("s", body))
+	if rec.Code != 202 || len(got) != 1 || got[0].Repo != "o/n" {
+		t.Errorf("status %d, got %v", rec.Code, got)
+	}
+}
+
+type failingReader struct{}
+
+func (failingReader) Read([]byte) (int, error) { return 0, errors.New("broken") }
+
+func TestWebhookUnreadableBody(t *testing.T) {
+	w := &Webhook{Secret: "s", Start: func(Push) { t.Error("started") }}
+	rec := serve(w, http.MethodPost, "/webhooks/github", failingReader{}, "push", "")
+	if rec.Code != 400 {
+		t.Errorf("status %d", rec.Code)
+	}
+}
+
+func TestWebhookOversizedBody(t *testing.T) {
+	w := &Webhook{Secret: "s", Start: func(Push) { t.Error("started") }}
+	body := strings.NewReader(strings.Repeat("x", maxPayload+1))
+	rec := serve(w, http.MethodPost, "/webhooks/github", body, "push", "")
+	if rec.Code != 400 {
+		t.Errorf("status %d", rec.Code)
+	}
+}
+
+func TestWebhookRouting(t *testing.T) {
+	for _, c := range []struct{ method, path string }{
+		{http.MethodGet, "/nowhere"},
+		{http.MethodGet, "/webhooks/github"},
+		{http.MethodPost, "/healthz"},
+		{http.MethodPost, "/webhooks/other"},
+	} {
+		w := &Webhook{Secret: "s", Start: func(Push) { t.Error("started") }}
+		rec := serve(w, c.method, c.path, strings.NewReader("{}"), "push", sign("s", "{}"))
+		if rec.Code != 404 {
+			t.Errorf("%s %s: status %d", c.method, c.path, rec.Code)
+		}
 	}
 }
