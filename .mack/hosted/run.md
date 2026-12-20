@@ -23,6 +23,11 @@ commit to work on and the commit to compare the rules against.
 - Agents and the check command never receive `MACK_GITHUB_TOKEN` or
   `MACK_WEBHOOK_SECRET` in their environment, and the directory they work in
   holds no credential: not in its git configuration and not in a remote URL.
+- Agents can change that directory's git configuration, and git runs
+  programs that its configuration names. So every command the factory itself
+  runs in that directory, git included, also runs without
+  `MACK_GITHUB_TOKEN` and `MACK_WEBHOOK_SECRET` in its environment. Only
+  cloning it may use the token.
 - The change is taken from that directory as a patch, new files included, and
   applied to a second, fresh clone. Only that clone is pushed.
 - A change that touches `.mack/` or `.github/`, also by moving a file out of
