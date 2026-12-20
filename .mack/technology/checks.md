@@ -1,4 +1,5 @@
 ---
+type: technology
 depends_on:
   - technology/go
 ---

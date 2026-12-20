@@ -62,11 +62,15 @@ func TestAffectedIncludesDependents(t *testing.T) {
 
 func TestRuleIDFromPath(t *testing.T) {
 	cases := map[string]string{
-		".mack/business/reconcile.md": "business/reconcile",
-		".mack/README.md":             "",
-		".mack/other/x.md":            "",
-		".mack/design/x.txt":          "",
-		"domain/rule.go":              "",
+		".mack/business/reconcile.md":      "business/reconcile",
+		".mack/go.md":                      "go",
+		".mack/payments/refunds/limits.md": "payments/refunds/limits",
+		".mack/README.md":                  "",
+		".mack/payments/README.md":         "",
+		".mack/design/logo.png":            "",
+		".mack/design/.md":                 "",
+		"domain/rule.go":                   "",
+		"docs/.mack/x.md":                  "",
 	}
 	for path, want := range cases {
 		if got, _ := RuleIDFromPath(path); got != want {

@@ -1,3 +1,7 @@
+---
+type: technology
+---
+
 # No storage of its own
 
 The factory keeps no database and no files of its own. Everything it knows

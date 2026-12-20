@@ -1,3 +1,7 @@
+---
+type: technology
+---
+
 # Go
 
 The factory is written in Go and builds into one binary named `mack`.

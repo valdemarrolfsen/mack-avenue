@@ -10,7 +10,7 @@ import (
 // RulesDir is where a repository keeps its rules, relative to its root.
 const RulesDir = ".mack"
 
-// RuleType is the kind of a rule. It is the directory the rule lives in.
+// RuleType is the kind of a rule. A rule states its own type.
 type RuleType string
 
 const (
@@ -26,7 +26,8 @@ func (t RuleType) Valid() bool {
 
 // Rule is one statement a human wrote that the code must satisfy.
 type Rule struct {
-	// ID is "<type>/<name>", taken from the rule's path under RulesDir.
+	// ID is the rule's path under RulesDir without ".md", such as
+	// "payments/refunds/limits". How rules are laid out is up to their authors.
 	ID   string
 	Type RuleType
 	// DependsOn lists the IDs of the rules this rule builds on.
@@ -36,17 +37,19 @@ type Rule struct {
 }
 
 // RuleIDFromPath turns a path relative to the repository root, such as
-// ".mack/business/reconcile.md", into the rule ID "business/reconcile".
-// It reports false for paths that are not rule files.
+// ".mack/payments/refunds/limits.md", into the rule ID
+// "payments/refunds/limits". Every Markdown file under RulesDir is a rule,
+// however deep, except files named README.md. It reports false for any other
+// path.
 func RuleIDFromPath(rel string) (string, bool) {
 	rel = path.Clean(strings.ReplaceAll(rel, "\\", "/"))
-	parts := strings.Split(rel, "/")
-	if len(parts) != 3 || parts[0] != RulesDir || !RuleType(parts[1]).Valid() {
+	under, ok := strings.CutPrefix(rel, RulesDir+"/")
+	if !ok || path.Base(under) == "README.md" {
 		return "", false
 	}
-	name, ok := strings.CutSuffix(parts[2], ".md")
-	if !ok || name == "" {
+	id, ok := strings.CutSuffix(under, ".md")
+	if !ok || id == "" || strings.HasSuffix(id, "/") {
 		return "", false
 	}
-	return parts[1] + "/" + name, true
+	return id, true
 }
