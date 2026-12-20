@@ -7,7 +7,6 @@ import (
 	"strings"
 	"sync"
 	"testing"
-	"time"
 )
 
 func TestQueueSerialisesPerRepository(t *testing.T) {
@@ -16,7 +15,7 @@ func TestQueueSerialisesPerRepository(t *testing.T) {
 	active := map[string]int{}
 	release := make(chan struct{})
 	started := make(chan string, 10)
-	var log syncBuffer
+	log := syncBuffer{outcomes: make(chan struct{}, 10)}
 	q := &Queue{Log: &log, Run: func(_ context.Context, repo, commit, _ string) (string, error) {
 		mu.Lock()
 		active[repo]++
@@ -50,9 +49,8 @@ func TestQueueSerialisesPerRepository(t *testing.T) {
 	}
 	release <- struct{}{}
 
-	deadline := time.Now().Add(2 * time.Second)
-	for !strings.Contains(log.String(), "run failed: boom") && time.Now().Before(deadline) {
-		time.Sleep(time.Millisecond)
+	for i := 0; i < 3; i++ {
+		<-log.outcomes
 	}
 	out := log.String()
 	for _, want := range []string{"a/x c1: run started", "a/y c3: run succeeded: done", "a/x c2: run failed: boom"} {
@@ -65,12 +63,18 @@ func TestQueueSerialisesPerRepository(t *testing.T) {
 type syncBuffer struct {
 	mu sync.Mutex
 	b  bytes.Buffer
+	// outcomes receives one value per logged run outcome.
+	outcomes chan struct{}
 }
 
 func (s *syncBuffer) Write(p []byte) (int, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.b.Write(p)
+	n, err := s.b.Write(p)
+	if s.outcomes != nil && (bytes.Contains(p, []byte("run succeeded")) || bytes.Contains(p, []byte("run failed"))) {
+		s.outcomes <- struct{}{}
+	}
+	return n, err
 }
 
 func (s *syncBuffer) String() string {

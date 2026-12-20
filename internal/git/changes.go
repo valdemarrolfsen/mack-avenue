@@ -27,6 +27,7 @@ func NewChanges(dir string) *Changes {
 func (c *Changes) ChangedFiles(ctx context.Context, base string) ([]string, error) {
 	cmd := exec.CommandContext(ctx, "git", "diff", "--name-only", "-z", "--diff-filter=AMR", base, "--")
 	cmd.Dir = c.Dir
+	cmd.Env = scrubbedEnv()
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
 	out, err := cmd.Output()
@@ -45,7 +46,7 @@ func (c *Changes) Diff(ctx context.Context) (string, error) {
 		return "", err
 	}
 	defer os.RemoveAll(tmp)
-	env := append(os.Environ(), "GIT_INDEX_FILE="+filepath.Join(tmp, "index"))
+	env := append(scrubbedEnv(), "GIT_INDEX_FILE="+filepath.Join(tmp, "index"))
 
 	for _, args := range [][]string{
 		{"read-tree", "HEAD"},

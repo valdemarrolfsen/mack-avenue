@@ -60,14 +60,14 @@ func TestRemoteRoundTrip(t *testing.T) {
 		t.Errorf("clone keeps a remote or credential:\n%s", config)
 	}
 
-	if p, paths, err := r.Patch(ctx, work); err != nil || p != "" || paths != nil {
+	if p, paths, err := r.Patch(ctx, work, commit); err != nil || p != "" || paths != nil {
 		t.Errorf("clean tree: %q %v %v", p, paths, err)
 	}
 
 	write(t, filepath.Join(work, "a.txt"), "two\n")
 	write(t, filepath.Join(work, "new/b.txt"), "new\n")
 	sh(t, work, "mv", ".mack/r.md", "moved.md")
-	patch, paths, err := r.Patch(ctx, work)
+	patch, paths, err := r.Patch(ctx, work, commit)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -78,6 +78,13 @@ func TestRemoteRoundTrip(t *testing.T) {
 	}
 	if !strings.Contains(patch, "new/b.txt") {
 		t.Errorf("patch lacks the new file:\n%s", patch)
+	}
+
+	// Committing in the work directory must not hide the change.
+	sh(t, work, "add", "-A")
+	sh(t, work, "-c", "user.name=a", "-c", "user.email=a@b", "commit", "-q", "-m", "agent")
+	if again, paths2, err := r.Patch(ctx, work, commit); err != nil || again != patch || len(paths2) != len(paths) {
+		t.Errorf("patch after the agent committed differs: %v", err)
 	}
 
 	fresh := t.TempDir()
