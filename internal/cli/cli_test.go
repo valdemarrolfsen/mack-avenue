@@ -94,3 +94,23 @@ func TestUsage(t *testing.T) {
 		}
 	}
 }
+
+func TestHelp(t *testing.T) {
+	for _, arg := range []string{"help", "-h", "--help"} {
+		if code, out, _ := run(&fakeService{}, arg); code != 0 || out != usage {
+			t.Errorf("%s: %d %q", arg, code, out)
+		}
+	}
+}
+
+func TestServiceErrors(t *testing.T) {
+	svc := &fakeService{err: errors.New("broken")}
+	if code, _, errOut := run(svc, "graph"); code != 1 || errOut != "mack: broken\n" {
+		t.Errorf("graph: %d %q", code, errOut)
+	}
+	svc = &fakeService{err: errors.New("broken"), outcome: reconcile.Outcome{Results: []reconcile.Result{{Rule: "a", Status: reconcile.Met}}}}
+	code, out, errOut := run(svc, "reconcile")
+	if code != 1 || errOut != "mack: broken\n" || out != "met    a\n" {
+		t.Errorf("reconcile: %d %q %q", code, out, errOut)
+	}
+}

@@ -60,3 +60,9 @@ func TestLoadRejects(t *testing.T) {
 		}
 	}
 }
+
+func TestLoadWithoutRulesDir(t *testing.T) {
+	if _, err := NewRuleRepository(t.TempDir()).Load(context.Background()); err == nil {
+		t.Fatal("expected an error when .mack is missing")
+	}
+}

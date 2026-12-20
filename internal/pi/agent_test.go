@@ -13,7 +13,7 @@ import (
 func TestArgs(t *testing.T) {
 	a := &Agent{Model: "anthropic/some-model"}
 	audit := strings.Join(a.args(domain.Task{Instructions: "be strict", Prompt: "- judge", ReadOnly: true}), " ")
-	for _, want := range []string{"--print", "--no-session", "--append-system-prompt be strict", "--model anthropic/some-model", "--tools read,grep,find,ls", "-- - judge"} {
+	for _, want := range []string{"--print", "--no-session", "--no-extensions", "--no-skills", "--no-prompt-templates", "--no-context-files", "--no-mcp", "--no-approve", "--append-system-prompt be strict", "--model anthropic/some-model", "--tools read,grep,find,ls", "-- - judge"} {
 		if !strings.Contains(audit, want) {
 			t.Errorf("auditor args lack %q: %s", want, audit)
 		}
