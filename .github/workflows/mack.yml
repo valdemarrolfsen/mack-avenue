@@ -67,7 +67,7 @@ jobs:
           mkdir "$RUNNER_TEMP/change"
           cp "$RUNNER_TEMP/outcome.txt" "$RUNNER_TEMP/change/"
           git add --all
-          git diff --cached --binary HEAD > "$RUNNER_TEMP/change/change.patch"
+          git diff --cached --binary --no-renames HEAD > "$RUNNER_TEMP/change/change.patch"
       - uses: actions/upload-artifact@v4
         with:
           name: change
@@ -97,12 +97,14 @@ jobs:
           cat "$change/outcome.txt"
           if [ ! -s "$change/change.patch" ]; then
             [ "$RECONCILED" = success ] || { echo "Reconciling failed and changed nothing."; exit 1; }
+            [ "$CHECKED" = success ] || { echo "The checks failed."; exit 1; }
             echo "The code already meets the rules."
             exit 0
           fi
 
           git apply --index "$change/change.patch"
-          if git diff --cached --name-only | grep -E '^\.(mack|github)/'; then
+          # --no-renames: a file moved out of a protected directory must show its old path too.
+          if git diff --cached --name-only --no-renames | grep -E '^\.(mack|github)/'; then
             echo "The factory may not change rules or workflows."
             exit 1
           fi
